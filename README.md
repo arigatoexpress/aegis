@@ -22,8 +22,8 @@ into a venv:
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"          # core needs nothing; dev adds pytest + ruff
-ruff check . && pytest -q        # tests are the spec (149 tests)
-aegis-evals                      # 37/37 behavioral golden specs — runs from ANY cwd
+ruff check . && pytest -q        # tests are the spec (151 tests)
+aegis-evals                      # 42/42 behavioral golden specs — runs from ANY cwd
 ```
 `aegis-evals` is a console entrypoint backed by `aegis.adversarial`, so it works
 from any working directory once installed (not just the repo root).
@@ -86,7 +86,7 @@ docker build -t aegis . && docker run --rm aegis   # identical behavior
   sensitive credential/system paths (`.env`, `/etc/passwd`, `/etc/shadow`,
   `/etc/sudoers`, `.ssh/`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`,
   `.pem`/`.p12`/`.pfx`/`.kdbx`, `AppData\Local\Oyster`), and shell
-  subshell/command-chaining payloads (`$(...)`, backticks, `;`/`&&`/`||`/`|`,
+  subshell/command-sequence payloads (`$(...)`, backticks, `;`/`&&`/`||`/`|`,
   `powershell -EncodedCommand`).
 
 ## Fail-closed by default
