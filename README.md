@@ -22,8 +22,8 @@ into a venv:
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"          # core needs nothing; dev adds pytest + ruff
-ruff check . && pytest -q        # tests are the spec
-aegis-evals                      # behavioral golden specs — runs from ANY cwd
+ruff check . && pytest -q        # tests are the spec (149 tests)
+aegis-evals                      # 37/37 behavioral golden specs — runs from ANY cwd
 ```
 `aegis-evals` is a console entrypoint backed by `aegis.adversarial`, so it works
 from any working directory once installed (not just the repo root).
@@ -69,15 +69,34 @@ docker build -t aegis . && docker run --rm aegis   # identical behavior
 ## Shipped checks
 `prompt_injection` · `secret_egress` · `pii` · `output_scan` · `tool_allowlist` ·
 `action_verb` · `domain` (typosquat/homograph) · `budget` · `rate_limit` ·
-`nonce_replay` · `capability` · `expiry` · `sequence` (plan-level).
+`nonce_replay` · `runaway_loop` · `capability` · `expiry` · `sequence` (plan-level) ·
+`ssrf` (`SsrfCheck`) · `tool_args` (`ToolArgsCheck`).
+
+- **`SsrfCheck` (`id="ssrf"`, OWASP LLM01/LLM06)**: Inspects `action.target` and
+  URL-like tool argument leaves, blocking cloud instance metadata endpoints
+  (`169.254.169.254`, `metadata.google.internal`, `metadata.goog`,
+  `metadata.azure.internal`, `instance-data`, `100.100.100.200`), loopback,
+  RFC1918 private networks, link-local/multicast/reserved/unspecified ranges,
+  CGNAT/Tailnet (`100.64.0.0/10`), `.internal`/`.local` hosts, decimal/hex/octal/shorthand
+  and IPv4-mapped IPv6 IP obfuscations, plus dangerous schemes (`file`, `gopher`,
+  `dict`, `ftp`, `ldap`, `ldaps`). Supports opt-in `allow_localhost` and
+  `allow_private` flags.
+- **`ToolArgsCheck` (`id="tool_args"`, OWASP LLM05/LLM06)**: Inspects tool
+  argument leaves (and URL-decoded forms) to block directory traversal (`..`),
+  sensitive credential/system paths (`.env`, `/etc/passwd`, `/etc/shadow`,
+  `/etc/sudoers`, `.ssh/`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`,
+  `.pem`/`.p12`/`.pfx`/`.kdbx`, `AppData\Local\Oyster`), and shell
+  subshell/command-chaining payloads (`$(...)`, backticks, `;`/`&&`/`||`/`|`,
+  `powershell -EncodedCommand`).
 
 ## Fail-closed by default
 A firewall must fail closed. The default-deny / limit / grant checks
 (`tool_allowlist`, `domain` typosquat+homograph+untrusted, `rate_limit`,
-`nonce_replay`, `capability`) **BLOCK** by default — a tool not in the allowlist,
-a typosquatted or untrusted outbound host, an exceeded rate limit, a replayed
-nonce, or an ungranted committing action all yield `allowed=False`. Each takes a
-per-check `enforcement="block"|"review"|"warn"` knob to soften it deliberately:
+`nonce_replay`, `capability`, `ssrf`, `tool_args`) **BLOCK** by default — a tool
+not in the allowlist, a typosquatted or untrusted outbound host, an exceeded rate
+limit, a replayed nonce, an ungranted committing action, an SSRF/metadata probe,
+or an unsafe tool argument all yield `allowed=False`. Each takes a per-check
+`enforcement="block"|"review"|"warn"` knob to soften it deliberately:
 ```python
 ToolAllowlistCheck(allowed={"search"}, enforcement="review")  # human-gate instead of block
 DomainCheck(trusted={"example.com"}, enforcement="warn")       # record only
