@@ -24,6 +24,8 @@ from .rate_limit import NonceCheck, RateLimitCheck
 from .runaway_loop import RunawayLoopCheck
 from .secret_egress import SecretEgressCheck
 from .sequence import SequenceCheck
+from .ssrf import SsrfCheck
+from .tool_args import ToolArgsCheck
 
 __all__ = [
     "PromptInjectionCheck",
@@ -40,6 +42,8 @@ __all__ = [
     "CapabilityCheck",
     "ExpiryCheck",
     "SequenceCheck",
+    "SsrfCheck",
+    "ToolArgsCheck",
     "REGISTRY",
     "default_text_safety",
     "default_policy",
@@ -61,6 +65,8 @@ REGISTRY: dict[str, type] = {
     CapabilityCheck.id: CapabilityCheck,
     ExpiryCheck.id: ExpiryCheck,
     SequenceCheck.id: SequenceCheck,
+    SsrfCheck.id: SsrfCheck,
+    ToolArgsCheck.id: ToolArgsCheck,
 }
 
 
