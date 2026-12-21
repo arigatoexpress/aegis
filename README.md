@@ -105,11 +105,16 @@ Detection surfaces include `action.target` (a key smuggled into an outbound URL
 or recipient is caught, not just `scan_text`/args). Structured key formats
 (`AKIA…`, `ghp_…`, JWT, PEM, `Bearer …`) hard-block; generic-entropy heuristics
 (bare 64-hex, long base64) only **review**, so a git SHA or a base64 image
-data-URI in legitimate output is surfaced, never hard-blocked. Prompt-injection
-text is NFKC-normalized + lowercased + whitespace-collapsed + zero-width-stripped
-before matching, so spacing/casing/invisible-char evasion is folded away; the
-pattern packs are defense-in-depth — layer a model-backed `Check` for semantic
-paraphrases.
+data-URI in legitimate output is surfaced, never hard-blocked. Prompt-injection text (across `scan_text`, `target`, and nested `args`) is
+NFKC-normalized + invisible/variation-selector/bidi-stripped + cross-script
+homoglyph/diacritic-folded + lowercased + whitespace-collapsed before matching
+(including reversed Trojan-Source RLO payloads), and tool names/arguments reject
+homoglyph and bidi spoofing. Every `Decision` also carries a PII/secret-redacted
+deterministic `AuditEnvelope` (`receipt_sha256`), verifiable offline via
+`verify_audit_envelope` / `require_verified_receipt` with three-state
+`OK` / `DEGRADED` / `UNKNOWN` fail-closed semantics (`UNKNOWN` always refuses
+execution); the pattern packs remain defense-in-depth — layer a model-backed
+`Check` for semantic paraphrases.
 
 Need something domain-specific? Subclass `Check`, implement
 `evaluate(action, ctx) -> Iterable[Reason]`, drop it in a `Policy`. That escape

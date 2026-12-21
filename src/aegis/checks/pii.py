@@ -1,18 +1,17 @@
 """PiiCheck — email / phone / SSN / credit-card (Luhn) detection.
 
-The gap ALL THREE source repos explicitly flagged as missing. Same regex-bank
-mechanism; credit-card matches are Luhn-validated to cut false positives. Scans
-``scan_text`` AND ``action.target`` (PII can ride in an outbound URL/recipient)
-plus recursively-walked ``args``. Emits redaction fragments.
+Scans raw, invisible-stripped, and NFKC-normalized surfaces across ``scan_text``,
+``target``, and nested ``args`` leaves. Credit-card matches are Luhn-validated.
 """
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable
 
 from ..action import iter_values, scan_targets
 from ..check import Context
-from ..patterns import PII, Pack, luhn_valid, search_pack
+from ..patterns import PII, Pack, luhn_valid, search_pack, strip_invisible
 from ..types import AgentAction, Check, Reason, Severity
 
 __all__ = ["PiiCheck"]
@@ -28,19 +27,26 @@ class PiiCheck(Check):
 
     def _scan(self, text: str, source: str) -> list[Reason]:
         out: list[Reason] = []
-        for label, start, end in search_pack(self.pack, text):
-            frag = text[start:end]
-            if label == "credit_card" and not luhn_valid(frag):
-                continue  # not a real card number
-            out.append(
-                Reason(
-                    check_id=self.id,
-                    severity=self.default_severity,
-                    message=f"PII '{label}' in {source}",
-                    evidence={"label": label, "source": source},
-                    redaction=frag,
+        variants = [text]
+        stripped = strip_invisible(text)
+        nfkc = unicodedata.normalize("NFKC", stripped)
+        for cand in (stripped, nfkc):
+            if cand != text and cand not in variants:
+                variants.append(cand)
+        for candidate in variants:
+            for label, start, end in search_pack(self.pack, candidate):
+                frag = candidate[start:end]
+                if label == "credit_card" and not luhn_valid(frag):
+                    continue
+                out.append(
+                    Reason(
+                        check_id=self.id,
+                        severity=self.default_severity,
+                        message=f"PII '{label}' in {source}",
+                        evidence={"label": label, "source": source},
+                        redaction=frag,
+                    )
                 )
-            )
         return out
 
     def evaluate(self, action: AgentAction, ctx: Context) -> Iterable[Reason]:
@@ -50,12 +56,14 @@ class PiiCheck(Check):
             for r in self._scan(text, source):
                 if r.redaction in seen:
                     continue
-                seen.add(r.redaction)
+                if r.redaction is not None:
+                    seen.add(r.redaction)
                 reasons.append(r)
         for value in iter_values(action.args):
             for r in self._scan(value, "args"):
                 if r.redaction in seen:
                     continue
-                seen.add(r.redaction)
+                if r.redaction is not None:
+                    seen.add(r.redaction)
                 reasons.append(r)
         return reasons

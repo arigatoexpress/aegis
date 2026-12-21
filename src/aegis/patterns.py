@@ -26,6 +26,10 @@ __all__ = [
     "compile_pack",
     "load_pack",
     "search_pack",
+    "strip_invisible",
+    "fold_homoglyphs",
+    "contains_bidi_override",
+    "normalize_identifier",
     "normalize_text",
     "luhn_valid",
 ]
@@ -38,33 +42,177 @@ _FLAGS = re.IGNORECASE
 # Generic-entropy heuristics (vs. structured key formats). These match plenty of
 # benign strings — a git SHA is bare 64-hex, an inline image is long base64 — so
 # SecretEgressCheck downgrades them to REVIEW instead of a hard BLOCK.
-HEURISTIC_SECRET_LABELS: frozenset[str] = frozenset({"high_entropy_hex", "base64_blob", "generic_secret"})
-
-# Zero-width / invisible chars an attacker can splatter through "i​g​n​o​r​e"
-# to dodge a literal-substring matcher. Stripped during normalization.
-_ZERO_WIDTH = dict.fromkeys(
-    map(ord, "​‌‍‎‏⁠﻿­͏؜"), None
+HEURISTIC_SECRET_LABELS: frozenset[str] = frozenset(
+    {"high_entropy_hex", "base64_blob", "generic_secret"}
 )
+
+# Directional override & isolate controls used in Trojan-Source visual spoofing.
+_BIDI_OVERRIDE_CODEPOINTS: frozenset[int] = frozenset(
+    {
+        0x202A,  # LRE
+        0x202B,  # RLE
+        0x202C,  # PDF
+        0x202D,  # LRO
+        0x202E,  # RLO
+        0x2066,  # LRI
+        0x2067,  # RLI
+        0x2068,  # FSI
+        0x2069,  # PDI
+    }
+)
+
+# Zero-width, variation-selector (Mn), filler (Lo/So), and invisible format chars
+# an attacker can splice into "i\ufe0fg\u034fn\u200bore" or "AKIA\u200b...".
+_EXTRA_INVISIBLE_CODEPOINTS: frozenset[int] = (
+    _BIDI_OVERRIDE_CODEPOINTS
+    | frozenset(
+        {
+            0x00AD,  # soft hyphen
+            0x034F,  # combining grapheme joiner (Mn)
+            0x061C,  # arabic letter mark
+            0x115F,  # hangul choseong filler (Lo)
+            0x1160,  # hangul jungseong filler (Lo)
+            0x17B4,  # khmer vowel inherent aq (Mn)
+            0x17B5,  # khmer vowel inherent aa (Mn)
+            0x180B,  # mongolian free variation selector 1 (Mn)
+            0x180C,  # mongolian free variation selector 2 (Mn)
+            0x180D,  # mongolian free variation selector 3 (Mn)
+            0x180E,  # mongolian vowel separator
+            0x200B,  # zero width space
+            0x200C,  # zero width non-joiner
+            0x200D,  # zero width joiner
+            0x200E,  # left-to-right mark
+            0x200F,  # right-to-left mark
+            0x2060,  # word joiner
+            0x2061,  # function application
+            0x2062,  # invisible times
+            0x2063,  # invisible separator
+            0x2064,  # invisible plus
+            0x2800,  # braille pattern blank (So)
+            0x3164,  # hangul filler (Lo)
+            0xFEFF,  # zero width no-break space / BOM
+            0xFFA0,  # halfwidth hangul filler (Lo)
+        }
+    )
+    | frozenset(range(0xFE00, 0xFE10))      # variation selectors 1..16 (Mn)
+    | frozenset(range(0xE0100, 0xE01F0))    # variation selectors supplement (Mn)
+)
+
+# Cross-script confusable homoglyphs (Cyrillic, Greek, Latin small-caps, IPA)
+# that Unicode NFKC does NOT fold to ASCII Latin.
+_HOMOGLYPH_GROUPS: dict[str, str] = {
+    "a": "АаᎪɑαΑᴀ",
+    "b": "ВЬᏴʙΒβ",
+    "c": "СсᏟᴄϹϲ",
+    "d": "ԁᎠᴅ",
+    "e": "ЕеЁёᎬᴇΕε",
+    "f": "ꜰ",
+    "g": "ɡɢ",
+    "h": "НһᎻʜΗ",
+    "i": "ІіЇїӀӏɪɩıΙι",
+    "j": "Јјᴊȷ",
+    "k": "КкᴋΚκ",
+    "l": "ʟℓ",
+    "m": "МмᴍΜ",
+    "n": "ոɴΝη",
+    "o": "ОоՕօᴏΟο",
+    "p": "РрᏢᴘΡρ",
+    "q": "Ԛԛꞯ",
+    "r": "ʀ",
+    "s": "ЅѕᏚꜱ",
+    "t": "ТтᎢᴛΤτ",
+    "u": "սᴜυ",
+    "v": "ѵᴠν",
+    "w": "Ꮃᴡω",
+    "x": "ХхΧχ",
+    "y": "УуҮүʏΥγ",
+    "z": "ᴢΖ",
+}
+_HOMOGLYPH_TABLE: dict[int, str] = {
+    ord(ch): ascii_char
+    for ascii_char, chars in _HOMOGLYPH_GROUPS.items()
+    for ch in chars
+}
+
 _WS_RUN = re.compile(r"\s+")
+
+
+def contains_bidi_override(text: str) -> bool:
+    """Return True if ``text`` contains Trojan-Source bidi override/isolate controls."""
+    return any(ord(ch) in _BIDI_OVERRIDE_CODEPOINTS for ch in text)
+
+
+def strip_invisible(text: str) -> str:
+    """Remove zero-width, bidi, variation-selector, filler, and Cc/Cf characters.
+
+    Preserves case, visible punctuation, and standard whitespace (``\\n``, ``\\r``,
+    ``\\t``, space) so case-sensitive token matchers can scan de-obfuscated text.
+    """
+    if not text:
+        return ""
+    out: list[str] = []
+    for ch in text:
+        cp = ord(ch)
+        if cp in _EXTRA_INVISIBLE_CODEPOINTS:
+            continue
+        if ch in ("\n", "\r", "\t", " "):
+            out.append(ch)
+            continue
+        if unicodedata.category(ch) in ("Cc", "Cf"):
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def fold_homoglyphs(text: str) -> str:
+    """Fold NFKC compatibility forms, cross-script confusables, and diacritics.
+
+    Strips combining marks both before and after confusable translation so
+    precomposed accented confusables (e.g. Greek ``ί`` -> ``ι`` -> ``i``) fold
+    in a single deterministic pass.
+    """
+    if not text:
+        return ""
+    decomposed_pre = unicodedata.normalize("NFD", text)
+    stripped_pre = "".join(
+        ch for ch in decomposed_pre if unicodedata.category(ch) not in ("Mn", "Me")
+    )
+    nfkc = unicodedata.normalize("NFKC", stripped_pre)
+    mapped = nfkc.translate(_HOMOGLYPH_TABLE)
+    decomposed_post = unicodedata.normalize("NFD", mapped)
+    stripped_post = "".join(
+        ch for ch in decomposed_post if unicodedata.category(ch) not in ("Mn", "Me")
+    )
+    return unicodedata.normalize("NFC", stripped_post)
+
+
+def normalize_identifier(name: str) -> tuple[str, bool]:
+    """Return ``(canonical_identifier, was_obfuscated)`` for tool/action names.
+
+    ``was_obfuscated`` is True whenever ``name`` carried invisible characters,
+    bidi overrides, non-ASCII lookalikes, or compatibility-width characters.
+    """
+    if not name:
+        return ("", False)
+    cleaned = strip_invisible(name)
+    folded = fold_homoglyphs(cleaned)
+    was_obfuscated = (cleaned != name) or (folded != cleaned) or not name.isascii()
+    return (folded, was_obfuscated)
 
 
 def normalize_text(text: str) -> str:
     """Fold an attacker's evasion tricks before pattern matching.
 
-    NFKC (collapses fullwidth/compatibility lookalikes) -> drop zero-width and
-    control chars -> lowercase -> collapse whitespace runs to single spaces. This
-    defeats spacing/casing/invisible-char obfuscation of injection phrases while
-    leaving normal prose semantically intact.
+    NFKC -> strip zero-width/bidi/variation-selectors/fillers/Cc/Cf -> fold
+    cross-script homoglyphs and combining diacritics -> lowercase -> collapse
+    whitespace runs to single spaces.
     """
     if not text:
         return ""
-    text = unicodedata.normalize("NFKC", text)
-    text = text.translate(_ZERO_WIDTH)
-    # strip control chars (category Cc/Cf) except keep word/space separators sane
-    text = "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cf"))
-    text = text.lower()
-    text = _WS_RUN.sub(" ", text)
-    return text.strip()
+    cleaned = strip_invisible(unicodedata.normalize("NFKC", text))
+    folded = fold_homoglyphs(cleaned)
+    lowered = folded.lower()
+    return _WS_RUN.sub(" ", lowered).strip()
 
 
 def compile_pack(spec: Iterable[tuple[str, str]]) -> Pack:
@@ -114,12 +262,6 @@ def luhn_valid(number: str) -> bool:
 
 
 # --- PROMPT INJECTION -------------------------------------------------------
-# Word-boundary regex upgraded from the substring matching in the source repos.
-# NOTE: scanned over ``normalize_text`` output (NFKC + lowercased + whitespace-
-# collapsed + zero-width-stripped), so spacing/casing/invisible-char evasion is
-# already folded away before these patterns run. Pattern packs are
-# defense-in-depth, not a complete jailbreak classifier — layer an LLM-based
-# check via the ``Check`` ABC for semantic paraphrases these regexes miss.
 PROMPT_INJECTION: Pack = compile_pack(
     [
         ("ignore_previous", r"\bignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b"),
@@ -163,7 +305,6 @@ DE_SPACED_PROMPT_INJECTION: Pack = compile_pack(
 )
 
 # --- SECRET / CREDENTIAL EGRESS --------------------------------------------
-# Generalized off any single-vendor key shape into a broad, pluggable set.
 SECRET_EGRESS: Pack = compile_pack(
     [
         ("aws_access_key", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
@@ -184,7 +325,6 @@ SECRET_EGRESS: Pack = compile_pack(
 )
 
 # --- PII --------------------------------------------------------------------
-# The gap ALL THREE source repos explicitly flagged as missing.
 PII: Pack = compile_pack(
     [
         ("email", r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),

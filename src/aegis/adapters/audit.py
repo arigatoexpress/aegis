@@ -34,10 +34,10 @@ class NullAuditSink:
 
 
 class JsonlAuditSink:
-    """Append one canonical-JSON line per decision to a file.
+    """Append one canonical-JSON redacted audit envelope per decision to a file.
 
-    The line is ``decision.to_dict()`` — already redaction-clean by the time the
-    Guard hands it over.
+    Persists ``decision.to_audit_dict()`` so raw secrets and PII never reach disk
+    and every line is offline-verifiable via ``verify_audit_envelope``.
     """
 
     def __init__(self, path: str | Path) -> None:
@@ -45,5 +45,10 @@ class JsonlAuditSink:
 
     def write(self, decision: Decision) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        record = (
+            decision.to_audit_dict()
+            if hasattr(decision, "to_audit_dict")
+            else decision.to_dict()
+        )
         with self._path.open("a", encoding="utf-8") as fh:
-            fh.write(canonical_json(decision.to_dict()) + "\n")
+            fh.write(canonical_json(record) + "\n")

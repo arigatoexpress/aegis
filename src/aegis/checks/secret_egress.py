@@ -1,24 +1,39 @@
 """SecretEgressCheck — credentials/keys in text, the outbound target, or args.
 
-Generalized off any single-vendor key shape into the broad, pluggable
-SECRET_EGRESS pack. STRUCTURED key formats (AKIA, ghp_, slack xox, JWT, PEM,
-Bearer, ...) are high-confidence and BLOCK; generic-entropy heuristics (bare
-64-hex, long base64) are downgraded to REVIEW so a git SHA or a base64 image
-data-URI doesn't hard-block legitimate output. Scans ``scan_text`` AND
-``action.target`` (a key in an outbound URL/recipient must be caught) plus
-recursively-walked ``args``. Emits matched fragments as redactions.
+Scans raw surfaces first (preserving exact span offsets and literal redaction
+fragments) and then invisible-stripped and NFKC-normalized surfaces so
+zero-width, variation-selector, or fullwidth credential obfuscation still blocks.
+Retains highest-severity findings per fragment so heuristic matches never shadow
+structured CRITICAL detections.
 """
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable
 
 from ..action import iter_values, scan_targets
 from ..check import Context
-from ..patterns import HEURISTIC_SECRET_LABELS, SECRET_EGRESS, Pack, search_pack
+from ..patterns import (
+    HEURISTIC_SECRET_LABELS,
+    SECRET_EGRESS,
+    Pack,
+    search_pack,
+    strip_invisible,
+)
 from ..types import AgentAction, Check, Reason, Severity
 
 __all__ = ["SecretEgressCheck"]
+
+
+def _deobfuscated_variants(text: str) -> tuple[str, ...]:
+    stripped = strip_invisible(text)
+    nfkc = unicodedata.normalize("NFKC", stripped)
+    out: list[str] = []
+    for cand in (stripped, nfkc):
+        if cand != text and cand not in out:
+            out.append(cand)
+    return tuple(out)
 
 
 class SecretEgressCheck(Check):
@@ -33,48 +48,62 @@ class SecretEgressCheck(Check):
         heuristic_severity: Severity = Severity.MEDIUM,
     ) -> None:
         self.pack = pack if pack is not None else SECRET_EGRESS
-        # Structured, high-confidence key formats block.
         self.default_severity = severity or Severity.CRITICAL
-        # Generic-entropy heuristics (bare 64-hex / long base64) only review, to
-        # avoid hard-blocking git SHAs and base64 image data-URIs.
         self.heuristic_severity = heuristic_severity
 
     def _severity_for(self, label: str) -> Severity:
-        return self.heuristic_severity if label in HEURISTIC_SECRET_LABELS else self.default_severity
+        return (
+            self.heuristic_severity
+            if label in HEURISTIC_SECRET_LABELS
+            else self.default_severity
+        )
 
     def evaluate(self, action: AgentAction, ctx: Context) -> Iterable[Reason]:
-        reasons: list[Reason] = []
-        seen: set[str] = set()
-        # span-scannable surfaces (text + outbound target) get offset evidence.
+        by_frag: dict[str, Reason] = {}
+
+        def record(frag: str, reason: Reason) -> None:
+            prev = by_frag.get(frag)
+            if prev is None or reason.severity > prev.severity:
+                by_frag[frag] = reason
+
         for source, text in scan_targets(action):
             for label, start, end in search_pack(self.pack, text):
                 frag = text[start:end]
-                if frag in seen:
-                    continue
-                seen.add(frag)
-                reasons.append(
+                record(
+                    frag,
                     Reason(
                         check_id=self.id,
                         severity=self._severity_for(label),
                         message=f"secret pattern '{label}' in {source}",
                         evidence={"label": label, "source": source, "span": [start, end]},
                         redaction=frag,
-                    )
+                    ),
                 )
-        # structured arg leaves: fragment redactions (no stable offset).
+            for obf_text in _deobfuscated_variants(text):
+                for label, start, end in search_pack(self.pack, obf_text):
+                    frag = obf_text[start:end]
+                    record(
+                        frag,
+                        Reason(
+                            check_id=self.id,
+                            severity=self._severity_for(label),
+                            message=f"obfuscated secret pattern '{label}' in {source}",
+                            evidence={"label": label, "source": source, "obfuscated": True},
+                            redaction=frag,
+                        ),
+                    )
         for value in iter_values(action.args):
-            for label, start, end in search_pack(self.pack, value):
-                frag = value[start:end]
-                if frag in seen:
-                    continue
-                seen.add(frag)
-                reasons.append(
-                    Reason(
-                        check_id=self.id,
-                        severity=self._severity_for(label),
-                        message=f"secret pattern '{label}' in args",
-                        evidence={"label": label, "source": "args"},
-                        redaction=frag,
+            for candidate in (value, *_deobfuscated_variants(value)):
+                for label, start, end in search_pack(self.pack, candidate):
+                    frag = candidate[start:end]
+                    record(
+                        frag,
+                        Reason(
+                            check_id=self.id,
+                            severity=self._severity_for(label),
+                            message=f"secret pattern '{label}' in args",
+                            evidence={"label": label, "source": "args"},
+                            redaction=frag,
+                        ),
                     )
-                )
-        return reasons
+        return list(by_frag.values())
