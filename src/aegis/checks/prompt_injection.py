@@ -1,26 +1,22 @@
 """PromptInjectionCheck — jailbreak / instruction-override detection.
 
-The single highest-value, most reusable check; appeared near-identically in all
-three source repos. Fully generic. Upgraded from substring to word-boundary
-regex, and from raw text to ``normalize_text`` (NFKC + lowercase + collapsed
-whitespace + stripped zero-width/control chars) so spacing/casing/invisible-char
-evasion of an injection phrase is folded away before matching.
-
-Pattern packs are DEFENSE IN DEPTH, not a complete jailbreak classifier: they
-catch known phrasings cheaply and deterministically. For semantic paraphrases the
-regexes miss, layer a model-backed check by subclassing the ``Check`` ABC and
-dropping it into the same ``Policy`` — aegis composes them and rolls up worst-case.
+Scans ``scan_text``, URL-decoded ``target``, and structured ``args`` leaves over
+``normalize_text`` (NFKC + zero-width/bidi/variation-selector/filler removal +
+homoglyph/diacritic folding + lowercase + collapsed whitespace), plus reversed
+Trojan-Source RLO surfaces when bidi override controls are present.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 
+from ..action import iter_values, scan_targets
 from ..check import Context
 from ..patterns import (
     DE_SPACED_PROMPT_INJECTION,
     PROMPT_INJECTION,
     Pack,
+    contains_bidi_override,
     normalize_text,
     search_pack,
 )
@@ -44,15 +40,29 @@ class PromptInjectionCheck(Check):
         self.default_severity = severity or Severity.HIGH
         self.de_spaced = de_spaced
 
-    def evaluate(self, action: AgentAction, ctx: Context) -> Iterable[Reason]:
-        # Normalize BEFORE matching: defeats "i​g​n​o​r​e", IGNORE, fullwidth, etc.
-        normalized = normalize_text(action.scan_text)
-        hits = list(search_pack(self.pack, normalized))
+    def _scan_surface(self, raw: str) -> list[tuple[str, int, int]]:
+        candidates = [normalize_text(raw)]
+        if contains_bidi_override(raw):
+            rev = normalize_text(raw[::-1])
+            if rev and rev not in candidates:
+                candidates.append(rev)
 
-        if self.de_spaced:
-            # Strip all spaces to catch intra-word space evasion (e.g. "ig nore")
-            despaced = normalized.replace(" ", "")
-            hits.extend(search_pack(DE_SPACED_PROMPT_INJECTION, despaced))
+        hits: list[tuple[str, int, int]] = []
+        for normalized in candidates:
+            if not normalized:
+                continue
+            hits.extend(search_pack(self.pack, normalized))
+            if self.de_spaced:
+                despaced = normalized.replace(" ", "")
+                hits.extend(search_pack(DE_SPACED_PROMPT_INJECTION, despaced))
+        return hits
+
+    def evaluate(self, action: AgentAction, ctx: Context) -> Iterable[Reason]:
+        hits: list[tuple[str, int, int]] = []
+        for _, surface in scan_targets(action):
+            hits.extend(self._scan_surface(surface))
+        for leaf in iter_values(action.args):
+            hits.extend(self._scan_surface(leaf))
 
         if not hits:
             return ()

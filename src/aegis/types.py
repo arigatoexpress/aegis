@@ -180,6 +180,7 @@ class Decision:
     receipt_hash: str
     receipt_id: str
     generated_at: str
+    audit_envelope: Any = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         return {
@@ -193,6 +194,16 @@ class Decision:
             "receipt_id": self.receipt_id,
             "generated_at": self.generated_at,
         }
+
+    def to_audit_dict(self) -> dict:
+        """Return the PII/secret-redacted deterministic audit envelope dictionary."""
+        if self.audit_envelope is not None and hasattr(self.audit_envelope, "to_dict"):
+            return self.audit_envelope.to_dict()
+        from .redaction import redact_for_audit
+
+        scrubbed = redact_for_audit(self.to_dict(), fragments=self.redactions)
+        scrubbed["redactions"] = []
+        return scrubbed
 
 
 class Check(ABC):

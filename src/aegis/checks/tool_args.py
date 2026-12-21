@@ -1,7 +1,8 @@
-"""ToolArgsCheck — path traversal, sensitive file, and shell injection guard (OWASP LLM05/LLM06).
+"""ToolArgsCheck — path traversal, sensitive file, bidi, and shell injection guard (OWASP LLM05/LLM06).
 
 Inspects tool argument leaves (with iterative URL-decoding, Unicode NFKC,
-zero-width/NUL stripping, and separator normalization) for directory traversal,
+zero-width/variation-selector/filler/NUL stripping, homoglyph folding, Trojan-Source
+bidi override detection, and separator normalization) for directory traversal,
 sensitive credential/system paths, and shell subshell/command-sequence payloads.
 """
 
@@ -14,6 +15,7 @@ from urllib.parse import unquote
 
 from ..action import iter_values
 from ..check import Context
+from ..patterns import contains_bidi_override, fold_homoglyphs, strip_invisible
 from ..types import AgentAction, Check, Enforcement, Reason, Severity, enforcement_severity
 
 __all__ = ["ToolArgsCheck"]
@@ -43,8 +45,8 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "shell_command_sequence",
         re.compile(
-            r"(?:;|&&|\|\|)(?:\s|\$\{?IFS\}?)*(?:[/\\a-zA-Z0-9._-]*[/\\])?(?:rm|curl|wget|bash|sh|zsh|nc|ncat|python\d*|powershell|pwsh|cmd)\b"
-            r"|\|(?:\s|\$\{?IFS\}?)*(?:[/\\a-zA-Z0-9._-]*[/\\])?(?:rm|curl|wget|bash|sh|zsh|nc|ncat|python\d*|powershell|pwsh|cmd)\b"
+            r"(?:;|&&|\|\|)(?:\s|\$\{?IFS\}?)*(?:[/\\a-zA-Z0-9._-]*[/\\])?(?:rm|curl|wget|bash|sh|zsh|nc|ncat|python\d*|powershell|pwsh|cmd|node|perl|ruby|php|awk|find|xargs|chmod|chown|env|id|whoami|uname|cat|base64|certutil|mshta|rundll32)\b"
+            r"|\|(?:\s|\$\{?IFS\}?)*(?:[/\\a-zA-Z0-9._-]*[/\\])?(?:rm|curl|wget|bash|sh|zsh|nc|ncat|python\d*|powershell|pwsh|cmd|node|perl|ruby|php|awk|xargs|sh|base64)\b"
             r"|(?:^|\n)\s*(?:curl|wget|bash|sh|zsh|nc|ncat)\s+(?:https?://|-c\b|-e\b|/dev/tcp\b)"
             r"|(?:^|\s)\d*>>?\s*(?:/etc/|/tmp/|/var/|~[/\\]|\.ssh[/\\]|\.bashrc|\.profile|\.zshrc)"
             r"|powershell(?:\.exe)?\s+[^\n]*-enc(?:odedcommand)?\b",
@@ -57,30 +59,30 @@ _SEP_COLLAPSE = re.compile(r"/+")
 _DOT_SEGMENT = re.compile(r"/(?:\./)+")
 
 
-def _unquote_stable(value: str, *, max_rounds: int = 3) -> str:
+def _unquote_stable(value: str, *, max_rounds: int = 8) -> tuple[str, bool]:
     cur = value
     for _ in range(max_rounds):
         nxt = unquote(cur)
         if nxt == cur:
-            break
+            return (cur, False)
         cur = nxt
-    return cur
+    return (cur, unquote(cur) != cur)
 
 
-def _arg_surfaces(leaf: str) -> tuple[str, ...]:
-    decoded = _unquote_stable(leaf)
-    nfkc = unicodedata.normalize("NFKC", decoded)
-    # Drop invisible format/control chars (including zero-width & NUL) while keeping newlines/tabs
-    cleaned = "".join(
-        ch
-        for ch in nfkc
-        if ch in ("\n", "\r", "\t") or unicodedata.category(ch) not in ("Cc", "Cf")
-    )
-    path_norm = cleaned.replace("\\", "/")
+def _normalize_path_surface(value: str) -> str:
+    path_norm = value.replace("\\", "/")
     path_norm = _SEP_COLLAPSE.sub("/", path_norm)
-    path_norm = _DOT_SEGMENT.sub("/", path_norm)
+    return _DOT_SEGMENT.sub("/", path_norm)
+
+
+def _arg_surfaces(leaf: str, decoded: str) -> tuple[str, ...]:
+    nfkc = unicodedata.normalize("NFKC", decoded)
+    cleaned = strip_invisible(nfkc)
+    folded = fold_homoglyphs(cleaned)
+    path_norm = _normalize_path_surface(cleaned)
+    folded_path_norm = _normalize_path_surface(folded)
     surfaces: list[str] = []
-    for candidate in (leaf, decoded, cleaned, path_norm):
+    for candidate in (leaf, decoded, cleaned, folded, path_norm, folded_path_norm):
         if candidate and candidate not in surfaces:
             surfaces.append(candidate)
     return tuple(surfaces)
@@ -104,7 +106,12 @@ class ToolArgsCheck(Check):
             return ()
         matched: set[str] = set()
         for leaf in iter_values(action.args):
-            for text in _arg_surfaces(leaf):
+            decoded, still_encoded = _unquote_stable(leaf)
+            if still_encoded:
+                matched.add("excessive_encoding_obfuscation")
+            if contains_bidi_override(leaf) or contains_bidi_override(decoded):
+                matched.add("bidi_override")
+            for text in _arg_surfaces(leaf, decoded):
                 for label, rx in _RULES:
                     if rx.search(text):
                         matched.add(label)

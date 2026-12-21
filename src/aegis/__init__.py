@@ -60,8 +60,32 @@ from .eval import ScenarioResult, ScenarioSpec, format_matrix, run_matrix
 from .guard import Guard, GuardBlocked, Policy
 
 # --- redaction / receipts (sometimes used directly) -------------------------
-from .receipt import canonical_json, receipt_hash
-from .redaction import DEFAULT_SECRET_KEYS, apply_spans, redact_mapping
+from .patterns import (
+    contains_bidi_override,
+    fold_homoglyphs,
+    normalize_identifier,
+    normalize_text,
+    strip_invisible,
+)
+from .receipt import (
+    AUDIT_ENVELOPE_VERSION,
+    AuditEnvelope,
+    ReceiptState,
+    ReceiptVerification,
+    ReceiptVerificationError,
+    build_audit_envelope,
+    canonical_json,
+    receipt_hash,
+    require_verified_receipt,
+    verify_audit_envelope,
+)
+from .redaction import (
+    DEFAULT_SECRET_KEYS,
+    apply_spans,
+    redact_for_audit,
+    redact_mapping,
+    scrub_sensitive_text,
+)
 
 # --- core types -------------------------------------------------------------
 from .types import (
@@ -130,11 +154,26 @@ __all__ = [
     "ScenarioResult",
     "run_matrix",
     "format_matrix",
-    # receipts / redaction
+    # receipts / redaction / unicode normalization
+    "AUDIT_ENVELOPE_VERSION",
+    "AuditEnvelope",
+    "ReceiptState",
+    "ReceiptVerification",
+    "ReceiptVerificationError",
+    "build_audit_envelope",
+    "verify_audit_envelope",
+    "require_verified_receipt",
     "canonical_json",
     "receipt_hash",
     "redact_mapping",
+    "redact_for_audit",
+    "scrub_sensitive_text",
     "apply_spans",
     "DEFAULT_SECRET_KEYS",
+    "strip_invisible",
+    "fold_homoglyphs",
+    "contains_bidi_override",
+    "normalize_identifier",
+    "normalize_text",
     "__version__",
 ]

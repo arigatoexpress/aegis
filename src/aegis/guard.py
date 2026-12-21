@@ -16,14 +16,15 @@ Three usage modes:
 from __future__ import annotations
 
 import functools
+import inspect
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 from .action import from_dict
 from .check import Context, rollup, run_checks
-from .receipt import derive_nonce, receipt_hash
-from .redaction import DEFAULT_SECRET_KEYS, redact_mapping
+from .receipt import build_audit_envelope
+from .redaction import DEFAULT_SECRET_KEYS
 from .types import AgentAction, Check, Decision, Reason, Severity, Verdict
 
 from .adapters import (  # isort: skip
@@ -117,6 +118,8 @@ class Guard:
         block_at: Severity = Severity.HIGH,
         mode: str = "enforce",
         receipt_prefix: str = "",
+        signing_key: bytes | str | None = None,
+        strict_audit: bool = False,
     ) -> None:
         self.policy = policy if isinstance(policy, Policy) else Policy(policy)
         self.store: Store = store or InMemoryStore()
@@ -130,6 +133,8 @@ class Guard:
             raise ValueError("mode must be 'enforce' or 'monitor'")
         self.mode = mode
         self.receipt_prefix = receipt_prefix
+        self.signing_key = signing_key
+        self.strict_audit = strict_audit
 
     # ------------------------------------------------------------------ core
     def _make_context(self, ctx_data: Mapping[str, Any] | None) -> Context:
@@ -164,24 +169,29 @@ class Guard:
         )
         generated_at = datetime.now(UTC).isoformat()
 
-        # Receipt is computed over a redacted, canonical view (secrets never
-        # land in the audit hash input).
-        receipt_subject = {
-            "kind": action.kind,
-            "name": action.name,
-            "target": action.target,
-            "amount": str(action.amount) if action.amount is not None else None,
-            "args": redact_mapping(dict(action.args), self.redact_keys),
-            "verdict": verdict.name,
-            "severity": severity.name,
-            "reasons": [
-                {"check_id": r.check_id, "severity": r.severity.name, "message": r.message}
-                for r in reasons
-            ],
-            "generated_at": generated_at,
-        }
-        rhash = receipt_hash(receipt_subject, prefix=self.receipt_prefix)
-        rid = derive_nonce(rhash, generated_at)
+        # Receipt envelope is computed over a deep-redacted canonical view so
+        # secrets and PII never land in the audit digest or persisted sink.
+        envelope = build_audit_envelope(
+            action=action,
+            verdict=verdict.name,
+            allowed=verdict is not Verdict.BLOCK,
+            severity=severity.name,
+            reasons=reasons,
+            matched_checks=matched,
+            redactions=redactions,
+            generated_at=generated_at,
+            policy_name=self.policy.name,
+            policy_checks=self.policy.check_ids(),
+            guard_mode=self.mode,
+            redact_keys=self.redact_keys,
+            signing_key=self.signing_key,
+        )
+        rhash = (
+            f"{self.receipt_prefix}{envelope.receipt_sha256}"
+            if self.receipt_prefix
+            else envelope.receipt_sha256
+        )
+        rid = envelope.receipt_id
 
         decision = Decision(
             allowed=verdict is not Verdict.BLOCK,
@@ -193,13 +203,15 @@ class Guard:
             receipt_hash=rhash,
             receipt_id=rid,
             generated_at=generated_at,
+            audit_envelope=envelope,
         )
 
         # side-effects via adapters only
         try:
             self.audit.write(decision)
-        except Exception:  # noqa: BLE001 - audit must never break the verdict
-            pass
+        except Exception:
+            if self.strict_audit:
+                raise
         if verdict in (Verdict.BLOCK, Verdict.REVIEW):
             try:
                 self.notifier.notify(decision)
@@ -222,12 +234,25 @@ class Guard:
         """
 
         def decorator(fn: Callable) -> Callable:
+            try:
+                fn_sig = inspect.signature(fn)
+            except (TypeError, ValueError):
+                fn_sig = None
+
             @functools.wraps(fn)
             def wrapper(*args: Any, **kwargs: Any) -> Any:
+                if fn_sig is not None:
+                    try:
+                        bound = fn_sig.bind_partial(*args, **kwargs)
+                        bound_args: dict[str, Any] = dict(bound.arguments)
+                    except TypeError:
+                        bound_args = {f"arg_{i}": a for i, a in enumerate(args)} | dict(kwargs)
+                else:
+                    bound_args = {f"arg_{i}": a for i, a in enumerate(args)} | dict(kwargs)
                 action = AgentAction(
                     kind=kind,  # type: ignore[arg-type]
                     name=fn.__name__,
-                    args=dict(kwargs),
+                    args=bound_args,
                     scan_text="\n".join(str(a) for a in (*args, *kwargs.values())),
                 )
                 decision = self.evaluate(action)
