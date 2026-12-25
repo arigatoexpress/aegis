@@ -13,6 +13,12 @@ def Verdict.allowed : Verdict → Bool
   | .review => true
   | .block  => false
 
+/-- Strict fail-closed projection: only `.allow` passes (neither `.review` nor `.block`). -/
+def Verdict.isStrictlyAllowed : Verdict → Bool
+  | .allow  => true
+  | .review => false
+  | .block  => false
+
 /-- Strict fail-closed meet where `block` dominates `review`, which dominates `allow`. -/
 def rollupPair : Verdict → Verdict → Verdict
   | .block,  _       => .block
@@ -89,5 +95,34 @@ theorem any_block_blocks_policy (vs : List Verdict) (hmem : .block ∈ vs) :
     · exact block_absorbing_left _
     · rw [ih htl]
       exact block_absorbing_right _
+
+/-- Under the strict projection, a policy list passes iff every single check returns `.allow`. -/
+theorem rollupAll_strictly_allowed_iff (vs : List Verdict) :
+    (rollupAll vs).isStrictlyAllowed = true ↔ ∀ v ∈ vs, v = .allow := by
+  induction vs with
+  | nil => simp [rollupAll, Verdict.isStrictlyAllowed]
+  | cons hd tl ih =>
+    simp only [rollupAll, List.mem_cons]
+    have hpair : (rollupPair hd (rollupAll tl)).isStrictlyAllowed = true ↔
+        hd = .allow ∧ (rollupAll tl).isStrictlyAllowed = true := by
+      cases hd <;> cases rollupAll tl <;> decide
+    rw [hpair, ih]
+    constructor
+    · intro ⟨hh, ht⟩ v hv
+      rcases hv with rfl | hmem
+      · exact hh
+      · exact ht v hmem
+    · intro hall
+      exact ⟨hall hd (Or.inl rfl), fun v hv => hall v (Or.inr hv)⟩
+
+/-- Any `.review` in a block-free list guarantees the rollup is at least `.review` (never `.allow`). -/
+theorem any_review_prevents_strict_allow (vs : List Verdict) (hmem : .review ∈ vs) :
+    (rollupAll vs).isStrictlyAllowed = false := by
+  cases hs : (rollupAll vs).isStrictlyAllowed with
+  | false => rfl
+  | true =>
+    have hall := (rollupAll_strictly_allowed_iff vs).mp hs
+    have hrev := hall .review hmem
+    cases hrev
 
 end AegisProofs.ThreeStateVerdict
