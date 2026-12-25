@@ -10,8 +10,13 @@ import AegisProofs
 #print axioms AegisProofs.ThreeStateVerdict.rollup_idem
 #print axioms AegisProofs.ThreeStateVerdict.rollupAll_allowed_iff
 #print axioms AegisProofs.ThreeStateVerdict.any_block_blocks_policy
+#print axioms AegisProofs.ThreeStateVerdict.rollupAll_strictly_allowed_iff
+#print axioms AegisProofs.ThreeStateVerdict.any_review_prevents_strict_allow
 
 #print axioms AegisProofs.SsrfCanonicalization.non_http_blocked
+#print axioms AegisProofs.SsrfCanonicalization.invalid_octet_blocked
+#print axioms AegisProofs.SsrfCanonicalization.unspecified_0_blocked
+#print axioms AegisProofs.SsrfCanonicalization.multicast_reserved_blocked
 #print axioms AegisProofs.SsrfCanonicalization.metadata_169_254_blocked
 #print axioms AegisProofs.SsrfCanonicalization.loopback_127_blocked
 #print axioms AegisProofs.SsrfCanonicalization.rfc1918_10_blocked
@@ -20,6 +25,15 @@ import AegisProofs
 #print axioms AegisProofs.SsrfCanonicalization.cgnat_100_64_blocked
 #print axioms AegisProofs.SsrfCanonicalization.ipv6_mapped_cannot_bypass
 #print axioms AegisProofs.SsrfCanonicalization.sixtofour_cannot_bypass
+#print axioms AegisProofs.SsrfCanonicalization.nat64_cannot_bypass
+#print axioms AegisProofs.SsrfCanonicalization.teredo_blocked
+#print axioms AegisProofs.SsrfCanonicalization.ipv6_internal_blocked
+#print axioms AegisProofs.SsrfCanonicalization.internal_hostname_blocked
+#print axioms AegisProofs.SsrfCanonicalization.ssrf_never_review
+#print axioms AegisProofs.SsrfCanonicalization.public_8_8_8_8_allowed
+#print axioms AegisProofs.SsrfCanonicalization.boundary_100_63_allowed
+#print axioms AegisProofs.SsrfCanonicalization.boundary_172_15_allowed
+#print axioms AegisProofs.SsrfCanonicalization.ssrf_block_blocks_policy_rollup
 
 #print axioms AegisProofs.ToolCapabilityAttenuation.unlisted_tool_blocked
 #print axioms AegisProofs.ToolCapabilityAttenuation.attenuate_subset_parent

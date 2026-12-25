@@ -35,28 +35,68 @@ jobs:
         working-directory: formal
         run: lake exe aegis_fv_audit
 
-      - name: Fail closed on sorry, admit, custom axioms, or sorryAx
+      - name: Fail closed on sorry, admit, native_decide, custom axioms, or sorryAx
         working-directory: formal
         shell: bash
         run: |
           set -euo pipefail
-          if grep -rnE '\b(sorry|admit)\b' AegisProofs/*.lean --exclude='AxiomAudit.lean' | grep -vE ':[[:space:]]*--'; then
-            echo "::error::Found forbidden sorry/admit token in AegisProofs"
-            exit 1
-          fi
-          if grep -rnE '^[[:space:]]*axiom[[:space:]]+' AegisProofs/*.lean --exclude='AxiomAudit.lean'; then
-            echo "::error::Found forbidden custom axiom declaration in AegisProofs"
-            exit 1
-          fi
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          def strip_block_comments(text: str) -> str:
+              out, i, n, depth = [], 0, len(text), 0
+              while i < n:
+                  if i + 1 < n and text[i:i+2] == "/-":
+                      depth += 1; i += 2; continue
+                  if depth > 0 and i + 1 < n and text[i:i+2] == "-/":
+                      depth -= 1; i += 2; continue
+                  if depth == 0:
+                      out.append(text[i])
+                  elif text[i] == "\n":
+                      out.append("\n")
+                  i += 1
+              return "".join(out)
+
+          axiom_re = re.compile(r"^(?:(?:private|protected|noncomputable|local)\s+)*axiom\s+")
+          bad = []
+          for p in sorted(pathlib.Path("AegisProofs").glob("*.lean")):
+              if p.name == "AxiomAudit.lean":
+                  continue
+              cleaned = strip_block_comments(p.read_text(encoding="utf-8"))
+              for idx, raw in enumerate(cleaned.splitlines(), 1):
+                  code = raw.split("--", 1)[0].strip()
+                  if not code:
+                      continue
+                  if re.search(r"\b(sorry|admit|native_decide)\b", code):
+                      bad.append(f"{p}:{idx}: forbidden tactic/token: {code}")
+                  if axiom_re.match(code):
+                      bad.append(f"{p}:{idx}: forbidden axiom declaration: {code}")
+          if bad:
+              for line in bad:
+                  print(f"::error::{line}")
+              sys.exit(1)
+          print("SOURCE_SCAN_OK")
+          PY
           ax_out="$(lake env lean AegisProofs/AxiomAudit.lean 2>&1)"
           echo "$ax_out"
-          if echo "$ax_out" | grep -qE 'sorryAx|error:'; then
-            echo "::error::Axiom audit detected sorryAx or error"
-            exit 1
-          fi
-          echo "$ax_out" | awk -F'depends on axioms: ' '/depends on axioms:/{print $2}' | tr -d '[] ' | tr ',' '\n' | sort -u | while read -r ax; do
-            case "$ax" in
-              ""|"propext"|"Classical.choice"|"Quot.sound") ;;
-              *) echo "::error::Disallowed axiom: $ax"; exit 1 ;;
-            esac
-          done
+          python3 - "$ax_out" <<'PY'
+          import re, sys
+          ax_out = sys.argv[1]
+          allowed = {"propext", "Classical.choice", "Quot.sound"}
+          if "sorryAx" in ax_out or re.search(r"(?m)^.*error:", ax_out):
+              print("::error::Axiom audit detected sorryAx or error")
+              sys.exit(1)
+          rows = 0
+          for m in re.finditer(r"'([^']+)'\s+depends on axioms:\s*\[([^\]]*)\]", ax_out, flags=re.S):
+              rows += 1
+              axioms = [a.strip() for a in m.group(2).split(",") if a.strip()]
+              bad = [a for a in axioms if a not in allowed]
+              if bad:
+                  print(f"::error::Disallowed axiom(s) in {m.group(1)}: {bad}")
+                  sys.exit(1)
+          rows += len(re.findall(r"'([^']+)'\s+does not depend on any axioms", ax_out))
+          if rows < 39:
+              print(f"::error::Expected >= 39 audited theorems, got {rows}")
+              sys.exit(1)
+          print(f"AXIOM_AUDIT_OK rows={rows}")
+          PY
