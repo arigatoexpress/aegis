@@ -1,0 +1,62 @@
+name: lean4-formal-verification
+
+on:
+  push:
+    branches: [refactor/composable-charter-20260610, main]
+    paths:
+      - "formal/**"
+      - ".github/workflows/lean4-formal-verification.yml"
+  pull_request:
+    paths:
+      - "formal/**"
+      - ".github/workflows/lean4-formal-verification.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lean4-fv-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean4-proofs:
+    name: Lean 4 Proofs & Axiom Audit (0 sorry / 0 custom axioms)
+    runs-on: ubuntu-latest
+    steps:
+      # Actions pinned to full 40-char commit SHAs (supply-chain hardening).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          lake-package-directory: formal
+          build: true
+          test: false
+
+      - name: Run executable witness audit
+        working-directory: formal
+        run: lake exe aegis_fv_audit
+
+      - name: Fail closed on sorry, admit, custom axioms, or sorryAx
+        working-directory: formal
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnE '\b(sorry|admit)\b' AegisProofs/*.lean --exclude='AxiomAudit.lean' | grep -vE ':[[:space:]]*--'; then
+            echo "::error::Found forbidden sorry/admit token in AegisProofs"
+            exit 1
+          fi
+          if grep -rnE '^[[:space:]]*axiom[[:space:]]+' AegisProofs/*.lean --exclude='AxiomAudit.lean'; then
+            echo "::error::Found forbidden custom axiom declaration in AegisProofs"
+            exit 1
+          fi
+          ax_out="$(lake env lean AegisProofs/AxiomAudit.lean 2>&1)"
+          echo "$ax_out"
+          if echo "$ax_out" | grep -qE 'sorryAx|error:'; then
+            echo "::error::Axiom audit detected sorryAx or error"
+            exit 1
+          fi
+          echo "$ax_out" | awk -F'depends on axioms: ' '/depends on axioms:/{print $2}' | tr -d '[] ' | tr ',' '\n' | sort -u | while read -r ax; do
+            case "$ax" in
+              ""|"propext"|"Classical.choice"|"Quot.sound") ;;
+              *) echo "::error::Disallowed axiom: $ax"; exit 1 ;;
+            esac
+          done

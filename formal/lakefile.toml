@@ -1,0 +1,10 @@
+name = "aegis_formal_verification"
+version = "0.1.0"
+defaultTargets = ["AegisProofs", "aegis_fv_audit"]
+
+[[lean_lib]]
+name = "AegisProofs"
+
+[[lean_exe]]
+name = "aegis_fv_audit"
+root = "Main"
