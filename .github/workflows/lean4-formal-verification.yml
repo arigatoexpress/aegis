@@ -25,6 +25,8 @@ jobs:
     steps:
       # Actions pinned to full 40-char commit SHAs (supply-chain hardening).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
         with:
           lake-package-directory: formal
