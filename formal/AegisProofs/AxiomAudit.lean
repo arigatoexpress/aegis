@@ -1,0 +1,29 @@
+import AegisProofs
+
+#print axioms AegisProofs.ThreeStateVerdict.block_never_allowed
+#print axioms AegisProofs.ThreeStateVerdict.allow_identity_left
+#print axioms AegisProofs.ThreeStateVerdict.allow_identity_right
+#print axioms AegisProofs.ThreeStateVerdict.block_absorbing_left
+#print axioms AegisProofs.ThreeStateVerdict.block_absorbing_right
+#print axioms AegisProofs.ThreeStateVerdict.rollup_comm
+#print axioms AegisProofs.ThreeStateVerdict.rollup_assoc
+#print axioms AegisProofs.ThreeStateVerdict.rollup_idem
+#print axioms AegisProofs.ThreeStateVerdict.rollupAll_allowed_iff
+#print axioms AegisProofs.ThreeStateVerdict.any_block_blocks_policy
+
+#print axioms AegisProofs.SsrfCanonicalization.non_http_blocked
+#print axioms AegisProofs.SsrfCanonicalization.metadata_169_254_blocked
+#print axioms AegisProofs.SsrfCanonicalization.loopback_127_blocked
+#print axioms AegisProofs.SsrfCanonicalization.rfc1918_10_blocked
+#print axioms AegisProofs.SsrfCanonicalization.rfc1918_172_16_blocked
+#print axioms AegisProofs.SsrfCanonicalization.rfc1918_192_168_blocked
+#print axioms AegisProofs.SsrfCanonicalization.cgnat_100_64_blocked
+#print axioms AegisProofs.SsrfCanonicalization.ipv6_mapped_cannot_bypass
+#print axioms AegisProofs.SsrfCanonicalization.sixtofour_cannot_bypass
+
+#print axioms AegisProofs.ToolCapabilityAttenuation.unlisted_tool_blocked
+#print axioms AegisProofs.ToolCapabilityAttenuation.attenuate_subset_parent
+#print axioms AegisProofs.ToolCapabilityAttenuation.attenuate_subset_requested
+#print axioms AegisProofs.ToolCapabilityAttenuation.child_allow_implies_parent_allow
+#print axioms AegisProofs.ToolCapabilityAttenuation.parent_block_preserves_child_block
+#print axioms AegisProofs.ToolCapabilityAttenuation.empty_allowlist_blocks_all

@@ -97,6 +97,21 @@ Need something domain-specific? Subclass `Check`, implement
 hatch is the whole point: aegis ships zero domain-coupled checks but makes adding
 one trivial.
 
+## Machine-checked Lean 4 proofs (`formal/`)
+Core invariants are formally verified under Lean 4 `v4.37.1` with zero `sorry`,
+zero `admit`, and only standard axioms (`propext`, `Classical.choice`, `Quot.sound`):
+
+| Module | Theorems | Core guarantee |
+| --- | --- | --- |
+| `ThreeStateVerdict.lean` | 10 | Fail-closed `ALLOW`/`REVIEW`/`BLOCK` rollup monoid; any single `BLOCK` blocks the policy |
+| `SsrfCanonicalization.lean` | 9 | Non-HTTP schemes, `169.254/16` metadata, loopback, RFC 1918, `100.64/10` CGNAT, and `::ffff:`/`2002:` evasions blocked |
+| `ToolCapabilityAttenuation.lean` | 6 | Default-deny tool allowlist & strict child attenuation monotonicity (no privilege escalation) |
+
+Verify locally or via `.github/workflows/lean4-formal-verification.yml`:
+```bash
+cd formal && lake build && lake exe aegis_fv_audit && lake env lean AegisProofs/AxiomAudit.lean
+```
+
 ## Why this shape
 See [AGENTS.md](AGENTS.md). Short version: one `Decision` type (not three),
 severity stamped on each `Reason` (not sniffed from text), detection as data,
