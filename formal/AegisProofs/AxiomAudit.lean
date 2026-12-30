@@ -41,3 +41,10 @@ import AegisProofs
 #print axioms AegisProofs.ToolCapabilityAttenuation.child_allow_implies_parent_allow
 #print axioms AegisProofs.ToolCapabilityAttenuation.parent_block_preserves_child_block
 #print axioms AegisProofs.ToolCapabilityAttenuation.empty_allowlist_blocks_all
+
+#print axioms AegisProofs.McpManifestPinning.unpinned_required_blocked
+#print axioms AegisProofs.McpManifestPinning.rug_pull_hash_mismatch_blocked
+#print axioms AegisProofs.McpManifestPinning.poisoned_or_smuggled_blocked
+#print axioms AegisProofs.McpManifestPinning.mcp_check_never_review
+#print axioms AegisProofs.McpManifestPinning.mcp_allow_implies_clean_and_pinned
+#print axioms AegisProofs.McpManifestPinning.mcp_block_absorbs_rollup

@@ -17,6 +17,7 @@ from .allowlist import ActionVerbCheck, ToolAllowlistCheck
 from .budget import BudgetCheck
 from .capability import CapabilityCheck, ExpiryCheck
 from .domain import DomainCheck
+from .mcp_integrity import McpToolIntegrityCheck
 from .output_scan import OutputScanCheck
 from .pii import PiiCheck
 from .prompt_injection import PromptInjectionCheck
@@ -33,6 +34,7 @@ __all__ = [
     "ToolAllowlistCheck",
     "ActionVerbCheck",
     "DomainCheck",
+    "McpToolIntegrityCheck",
     "BudgetCheck",
     "RateLimitCheck",
     "NonceCheck",
@@ -54,6 +56,7 @@ REGISTRY: dict[str, type] = {
     ToolAllowlistCheck.id: ToolAllowlistCheck,
     ActionVerbCheck.id: ActionVerbCheck,
     DomainCheck.id: DomainCheck,
+    McpToolIntegrityCheck.id: McpToolIntegrityCheck,
     BudgetCheck.id: BudgetCheck,
     RateLimitCheck.id: RateLimitCheck,
     NonceCheck.id: NonceCheck,
